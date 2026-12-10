@@ -138,29 +138,26 @@ export async function startCall(d: Dispatch<Action>) {
   }
 }
 
-/** Steps that carry on by themselves: a running check, or the note before the lender's page opens. */
-const GOES_ON = new Set(["checkCredit", "upDone", "checkBank", "applyNote"]);
-
 const inr = (n: unknown) => (typeof n === "number" ? "₹" + n.toLocaleString("en-IN") : "unknown");
 
 /** check_pan: the real PAN + credit check on app.ippo.one (LoanPilot SDK, via the demo server). */
 async function checkPan(args: Record<string, unknown>, d: Dispatch<Action>): Promise<string> {
   const pan = String(args.pan ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-  if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(pan)) return `"${pan}" is not a valid PAN (5 letters, 4 digits, 1 letter). Ask them to type it again in the PAN card.`;
+  if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(pan)) return `"${pan}" is not a valid PAN (needs 5 letters, 4 digits, 1 letter).`;
   d({ type: "step", step: "checkCredit" });
   const r = await fetch("/lp/pan", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pan }) });
   const b = await r.json().catch(() => ({}));
   if (!r.ok) {
     d({ type: "step", step: "credit", data: { error: b.error ?? `HTTP ${r.status}` } });
-    return `The PAN check failed on LoanPilot: ${b.error ?? r.status}. Tell them plainly in one sentence and offer to try again.`;
+    return `The PAN check failed on LoanPilot: ${b.error ?? r.status}.`;
   }
   call$.customer = b.customer?.id;
   d({ type: "step", step: "credit", data: b });
   const c = b.credit;
-  const next = `Then ask how they want to share 6 months of bank statements (Account Aggregator or PDF upload), and call show_step("bankChoice").`;
+  // Values only: return the facts/status; the agent's prompt (agent/ippo.mjs) decides what to ask next.
   return c
-    ? `PAN verified for ${b.customer?.name} (${b.customer?.ref}). ${c.bureau === "equifax" ? "Equifax" : "Experian"} credit score ${c.score ?? "not available"}, ${c.activeLoans ?? 0} active loans, ${inr(c.outstanding)} outstanding, ${inr(c.overdue)} overdue. The credit card is on screen. In one or two short sentences tell them their score and what it means. ${next}`
-    : `PAN verified for ${b.customer?.name} (${b.customer?.ref}), but the credit report could not be pulled: ${b.creditError}. Say so in one sentence. ${next}`;
+    ? `PAN verified for ${b.customer?.name} (${b.customer?.ref}). ${c.bureau === "equifax" ? "Equifax" : "Experian"} credit score ${c.score ?? "not available"}, ${c.activeLoans ?? 0} active loans, ${inr(c.outstanding)} outstanding, ${inr(c.overdue)} overdue.`
+    : `PAN verified for ${b.customer?.name} (${b.customer?.ref}), but the credit report could not be pulled: ${b.creditError}.`;
 }
 
 /** A statement PDF from the card: upload it to LoanPilot, follow the analysis, and tell Ippo the real result. */
@@ -173,7 +170,7 @@ export async function uploadStatement(file: File, password: string | undefined, 
   const a = await r.json().catch(() => ({}));
   if (!r.ok) {
     onStatus(`Upload failed: ${a.error ?? r.status}`);
-    return send(`[system] LoanPilot could not take the statement: ${a.error ?? r.status}. Tell them plainly and ask them to try another PDF.`);
+    return send(`[system] LoanPilot could not take the statement: ${a.error ?? r.status}.`);
   }
   trace("statement analysis started", { id: a.id, ref: a.ref });
   return followAnalysis(a, onStatus, d);
@@ -195,31 +192,30 @@ async function followAnalysis(a: { id: string; ref?: string }, onStatus: (s: str
         `[system] LoanPilot analysed the statement (${s.ref}${s.bank ? `, ${s.bank}` : ""}${s.from ? `, ${s.from} to ${s.to}` : ""}). Decision: ${s.decision ?? "none"}. ` +
           (o && o.amount > 0
             ? `Offer: ${inr(o.amount)} at ${inr(o.emi)} a month for ${o.tenure} months, ${Math.round((o.rate ?? 0) * 1000) / 10}% a year${o.needsReview ? ", subject to an officer's review" : ""}.`
-            : `No loan can be offered now${o?.reason ? `: ${o.reason}` : ""}.`) +
-          ` The offer card is on screen. Tell them the result in two short sentences and ask if they want to apply.`,
+            : `No loan can be offered now${o?.reason ? `: ${o.reason}` : ""}.`),
       );
     }
     if (s.status === "failed") {
       onStatus(`Analysis failed: ${s.error ?? "unknown"}`);
-      return send(`[system] LoanPilot could not analyse the statement: ${s.error ?? "unknown error"}. Tell them plainly and ask for another PDF.`);
+      return send(`[system] LoanPilot could not analyse the statement: ${s.error ?? "unknown error"}.`);
     }
     if (Date.now() - t0 > 6 * 60_000) {
       onStatus("Still analysing — taking long");
-      return send(`[system] The analysis is taking longer than usual. Tell them it is still running.`);
+      return send(`[system] The analysis is still running (taking longer than usual).`);
     }
   }
 }
 
-/** start_aa: a real Finpass consent link by SMS (the SDK's aa resource, on the demo server). The card follows it. */
+/** start_aa: a real Finpass consent link by SMS (the web app's /api/aa, not in the SDK yet). The card follows it. */
 async function startAa(d: Dispatch<Action>): Promise<string> {
   const r = await fetch("/lp/aa", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ customer: call$.customer, amount: call$.amount }) });
   const c = await r.json().catch(() => ({}));
   if (!r.ok) {
     d({ type: "step", step: "aa", data: { error: c.error ?? `HTTP ${r.status}` } });
-    return `Sending the Account Aggregator link failed: ${c.error ?? r.status}. Say so in one sentence and offer the PDF upload instead (show_step("statement")).`;
+    return `Sending the Account Aggregator link failed: ${c.error ?? r.status}.`;
   }
   d({ type: "step", step: "aa", data: { consent: c } });
-  return `A real ${c.provider === "finpass" ? "Finpass" : "SAAFE"} consent link was sent by SMS to the number ending ${String(c.mobile ?? "").slice(-4)}. The card shows it with a live status. Tell them to open the SMS link (or tap Open link on the card), pick their bank and approve. Then wait: a "[system]" message brings the result.`;
+  return `A real ${c.provider === "finpass" ? "Finpass" : "SAAFE"} consent link was sent by SMS to the number ending ${String(c.mobile ?? "").slice(-4)}. The card shows a live status.`;
 }
 
 /** Follow an AA consent until the statement is fetched and analysed (called by the AA card). */
@@ -237,14 +233,13 @@ export async function followAa(id: string, onConsent: (c: Record<string, any>) =
     // only "fetching" is worth saying; "completed" is NOT sent: the analysis result (or failure) follows, and a bare
     // "completed" made Ippo invent an offer
     if (c.status !== last && last && c.status === "fetching")
-      send(`[system] Account Aggregator: they approved and the bank is sending the statement. Say so briefly. There is no result yet.`);
+      send(`[system] Account Aggregator: approved; the bank is sending the statement. No result yet.`);
     last = c.status;
-    // the analysis exists once the statements are in ("completed", or "ready" and picked by the server)
-    if (r.analysis) {
+    if (c.status === "completed" && r.analysis) {
       return followAnalysis(r.analysis, () => {}, d);
     }
     if (["failed", "rejected", "cancelled"].includes(c.status))
-      return send(`[system] The Account Aggregator request ${c.status}: ${c.error ?? "no reason given"}. Tell them plainly and offer the PDF upload (show_step("statement")).`);
+      return send(`[system] The Account Aggregator request ${c.status}: ${c.error ?? "no reason given"}.`);
     if (Date.now() - t0 > 15 * 60_000) return send(`[system] The Account Aggregator approval is still pending after 15 minutes.`);
   }
 }
@@ -270,12 +265,9 @@ async function runTool(name: string, args: Record<string, unknown>, d: Dispatch<
     call$.amount = amount;
   }
   d({ type: "step", step: step as StepId, amount });
-  // The bot runs the LLM again on this result, so the result says what to do next: after a check, go on to
-  // its result; after a question card, wait — otherwise Ippo answers its own question and skips ahead.
-  const shown = `Card "${step}" is on the screen${amount ? ` (₹${amount})` : ""}.`;
-  return GOES_ON.has(step)
-    ? `${shown} The check is done: now say its result and show the next card.`
-    : `${shown} Now wait for the user's answer. Do not speak again and do not call show_step until they reply.`;
+  // Values only: report the UI status; the prompt (agent/ippo.mjs) owns the pacing — wait after a question
+  // card, carry on after a running check. Keeping flow out of the tool result lets a real app return pure status.
+  return `Card "${step}" is on the screen${amount ? ` (₹${amount})` : ""}.`;
 }
 
 /** A tap or a typed line, sent to Ippo as the user's words. */
