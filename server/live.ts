@@ -103,7 +103,8 @@ function routes(env: Env): Connect.NextHandleFunction {
             agentId: env.agentId!,
             phoneNumberId: numbers[0].id,
             destination,
-            dynamicVariables: { first_name: env.firstName ?? "Mohan", scenario: String(body.outcome ?? "aa") },
+            dynamicVariables: { first_name: env.firstName ?? "Mohan", scenario: String(body.outcome ?? "aa"), ...(body.dynamicVariables ?? {}) },
+            ...(body.assistantOverride ? { assistantOverride: body.assistantOverride } : {}),
             metadata: { source: "ippo-voice-demo" },
           },
           { idempotencyKey: randomUUID() },
@@ -165,10 +166,13 @@ function routes(env: Env): Connect.NextHandleFunction {
         return send(res, 400, { error: "Live mode is not set up: add LOANPILOT_AGENTS_API_KEY to .env.local and run pnpm agent:setup." });
       }
       const body = await readBody(req);
-      log("demo", "── new call ──", { agent: env.agentId, outcome: body.outcome ?? "aa" });
+      log("demo", "── new call ──", { agent: env.agentId, outcome: body.outcome ?? "aa", resume: Object.keys(body.dynamicVariables ?? {}), language: Object.keys(body.assistantOverride ?? {}) });
       try {
+        // The app's resume variables + language override (from ConnectOptions) ride in on the body; merge them so
+        // app-supplied values win over the demo defaults, and forward the assistantOverride as-is.
         const call = await client().agents.connect(env.agentId!, {
-          dynamicVariables: { first_name: env.firstName ?? "Mohan", scenario: String(body.outcome ?? "aa") },
+          dynamicVariables: { first_name: env.firstName ?? "Mohan", scenario: String(body.outcome ?? "aa"), ...(body.dynamicVariables ?? {}) },
+          ...(body.assistantOverride ? { assistantOverride: body.assistantOverride } : {}),
           metadata: { source: "ippo-voice-demo" },
         });
         log("demo", "call started", { callId: call.callId, room: call.roomName, livekitUrl: call.livekitUrl });
