@@ -79,7 +79,11 @@ export const AGENT = {
   sttLanguage: "multi",
   ttsProvider: "sarvam",
   ttsModel: "bulbul:v4-flash",
-  ttsVoice: "simran_en_customer",
+  // Native Tamil voice to match the Tamil-default greeting/prompt. bulbul:v4-flash's Tamil (ta-IN) roster is
+  // male-only (gokul/vijay narration, aravind ads/suspense) — there is no female native-Tamil v4-flash voice.
+  // For a female tone instead, use a conversational persona (e.g. shreya_hi_conversational) — speaks Tamil with a
+  // mild Hindi accent. Any v4-flash id is `<name>_<lang>_<style>`; the short v3 ids (simran, kavya…) fail here.
+  ttsVoice: "gokul_ta_narration",
   // Typing a PAN or an OTP takes longer than the bot's default 10 s idle nudge (3 nudges, then it hangs up)
   // 60 s is the platform's maximum: the AA approval and the analysis take minutes.
   // ttsTextNormalization "auto": the voice speaks numbers/amounts correctly instead of reading digits literally.
